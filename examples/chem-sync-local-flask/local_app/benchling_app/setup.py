@@ -39,8 +39,6 @@ def _auth_method() -> ClientCredentialsOAuth2:
 
 
 def _client_secret_from_file() -> str:
-    client_id = os.getenv("CLIENT_SECRET_ID")
-    return client_id
-    # assert file_path is not None, "Missing CLIENT_SECRET_FILE from environment"
-    # with Path(file_path).open() as f:
-    #     return f.read()
+    client_secret = os.getenv("CLIENT_SECRET")
+    assert client_secret is not None, "Missing CLIENT_SECRET from environment"
+    return client_secret

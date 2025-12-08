@@ -10,37 +10,30 @@ services:
     environment:
       - FLASK_DEBUG=1
       - BENCHLING_APP_LOG_LEVEL=DEBUG
-      - CLIENT_ID_FILE=/run/secrets/client_id
-      - APP_DEFINITION_ID_FILE=/run/secrets/app_definition_id
-      - CLIENT_SECRET_FILE=/run/secrets/app_client_secret
-    secrets:
-      - app_client_secret
-      - client_id
-      - app_definition_id
+      # Use environment variables directly (Azure compatible)
+      - CLIENT_ID=${CLIENT_ID}
+      - APP_DEFINITION_ID=${APP_DEFINITION_ID}
+      - CLIENT_SECRET=${CLIENT_SECRET}
     networks:
+      - ngrok
+    depends_on:
       - ngrok
 
   ngrok:
     image: ngrok/ngrok:latest
-    command: ["start", "--config", "/etc/ngrok/ngrok.yml", "benchling-app"]  # Use the config file directly
+    command: 
+      - "start"
+      - "--config"
+      - "/etc/ngrok/ngrok.yml"
+      - "benchling-app"
     volumes:
-      - ./ngrok.yml:/etc/ngrok/ngrok.yml  # Mount the ngrok config file
+      - ./ngrok.yml:/etc/ngrok/ngrok.yml:ro
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
     networks:
       - ngrok
-
-volumes:
-  ngrok-config:
-    external: false
-
-secrets:
-  app_client_secret:
-    file: .client_secret
-  client_id:
-    file: .client_id
-  app_definition_id:
-    file: .app_definition_id
-  ngrok_auth_token:
-    file: .ngrok_auth_token
+    ports:
+      - "4040:4040"  # ngrok web interface
 
 networks:
   ngrok:
