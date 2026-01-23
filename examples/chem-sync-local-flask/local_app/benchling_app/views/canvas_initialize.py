@@ -1,3 +1,5 @@
+from typing import Any
+
 from benchling_sdk.apps.canvas.framework import CanvasBuilder
 from benchling_sdk.apps.canvas.types import UiBlock
 from benchling_sdk.apps.framework import App
@@ -10,7 +12,6 @@ from benchling_sdk.models import (
     TextInputUiBlockType,
 )
 from benchling_sdk.models.webhooks.v0 import (
-    CanvasCreatedWebhookV2Beta,
     CanvasInitializeWebhookV2,
 )
 
@@ -28,11 +29,20 @@ def render_search_canvas(app: App, canvas_initialized: CanvasInitializeWebhookV2
         app.benchling.apps.create_canvas(canvas_builder.to_create())
 
 
-def render_search_canvas_for_created_canvas(app: App, canvas_created: CanvasCreatedWebhookV2Beta) -> None:
+def render_search_canvas_for_created_canvas(app: App, canvas_created: Any) -> None:
     with app.create_session_context("Show Sync Search", timeout_seconds=20):
-        canvas_builder = CanvasBuilder(app_id=app.id, feature_id=canvas_created.feature_id)
+        # Handle UnknownType webhook - data is in .value dictionary
+        if hasattr(canvas_created, 'value') and isinstance(canvas_created.value, dict):
+            feature_id = canvas_created.value.get('featureId')
+            canvas_id = canvas_created.value.get('canvasId')
+        else:
+            # Fallback for if SDK adds proper class later
+            feature_id = canvas_created.feature_id
+            canvas_id = canvas_created.canvas_id
+        
+        canvas_builder = CanvasBuilder(app_id=app.id, feature_id=feature_id)
         canvas_builder.blocks.append(input_blocks())
-        app.benchling.apps.update_canvas(canvas_created.canvas_id, canvas_builder.to_update())
+        app.benchling.apps.update_canvas(canvas_id, canvas_builder.to_update())
 
 
 def input_blocks() -> list[UiBlock]:

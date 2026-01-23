@@ -2,7 +2,7 @@ manifestVersion: 1
 
 info:
   name: Sample Sync App
-  version: 0.1.9
+  version: 0.1.19
 features:
   - name: Sync Step
     id: sync_step
@@ -15,7 +15,7 @@ subscriptions:
   messages:
   - type: v2.canvas.initialized
   - type: v2.canvas.userInteracted
-  - type: v2-beta.canvas.created
+  - type: v2.canvas.created
 
 configuration:
   - name: molecules
@@ -31,10 +31,7 @@ configuration:
       - name: Molecular Weight
         type: float
         requiredConfig: true
-      - name: MonoIsotopic
-        type: float
-        requiredConfig: true
-      - name: CID Number
+      - name: PubChem unique ID
         type: text
         requiredConfig: true
       - name : Molecule Name   

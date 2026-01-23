@@ -73,7 +73,7 @@ def _preview_blocks(chemical: dict[str, Any]) -> list[UiBlock]:
             id="chemical_preview",
             type=MarkdownUiBlockType.MARKDOWN,
             value=(
-                f"**Name**: {chemical['name']}\n\n**Structure**: {chemical['smiles']}"
+                f"**Name**: {chemical['name']}\n\n**Structure**: {chemical['smiles'] if chemical.get('smiles') else 'Not available'}"
             ),
         ),
         MarkdownUiBlock(

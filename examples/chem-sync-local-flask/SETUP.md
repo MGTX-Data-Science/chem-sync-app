@@ -21,6 +21,8 @@ So: `env.example` → `.env` → Docker Compose → Container → `os.getenv()`
 2. Ngrok account (get your authtoken from https://dashboard.ngrok.com/get-started/your-authtoken)
 3. Benchling App credentials (CLIENT_ID, CLIENT_SECRET, APP_DEFINITION_ID)
 
+**Important:** These credentials are NEVER hardcoded. For local development, use a `.env` file. For Azure deployments, store them as secrets in Azure Key Vault or Container App secrets.
+
 ## Step 1: Create Environment File
 
 Copy the example environment file and fill in your values:
@@ -98,6 +100,14 @@ Make sure your `.env` file is in the same directory as `docker-compose.yaml` and
 3. Verify all environment variables are set: `docker compose exec benchling-app env | grep CLIENT`
 
 ## For Azure Deployment
+
+**CRITICAL:** When deploying to Azure, environment variables must be stored as secrets:
+
+- **Azure Key Vault** (Recommended): Store CLIENT_ID, CLIENT_SECRET, and APP_DEFINITION_ID as secrets
+- **Azure Container Apps Secrets**: Add secrets in Container App configuration
+- **Azure Container Instances Secrets**: Use --secrets flag or reference Key Vault
+
+**NEVER hardcode these values in source code or Docker images.**
 
 See [AZURE_DEPLOYMENT.md](./AZURE_DEPLOYMENT.md) for instructions on deploying to Azure Container Instances or Azure Container Apps.
 

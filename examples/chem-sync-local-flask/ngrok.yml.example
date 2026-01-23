@@ -1,9 +1,8 @@
 version: "2"
-authtoken: ${NGROK_AUTHTOKEN}
+# authtoken is read from NGROK_AUTHTOKEN environment variable
 tunnels:
   benchling-app:
     proto: http
     addr: benchling-app:5000
     inspect: true
-    bind_tls: true
 

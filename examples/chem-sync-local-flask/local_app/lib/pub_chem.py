@@ -49,7 +49,11 @@ def get_by_cid(cid: str) -> Dict[str, Any]:
 
     compound_json = result_json["PC_Compounds"][0]
     name = synonyms_json["InformationList"]["Information"][0]["Synonym"][0]
+    # Try to get SMILES - first try Canonical, then try any SMILES if Canonical not available
     smiles = _get_compound_string_prop(compound_json, label="SMILES", name="Canonical")
+    if not smiles:
+        # Fallback: try to get any SMILES format
+        smiles = _get_compound_string_prop(compound_json, label="SMILES")
     mono_isotopic_weight = _get_compound_string_prop(compound_json, label="Weight", name="MonoIsotopic")
     molecular_weight = _get_compound_string_prop(compound_json, label="Molecular Weight")
 

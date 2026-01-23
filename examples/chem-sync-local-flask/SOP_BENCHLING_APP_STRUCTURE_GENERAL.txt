@@ -1,0 +1,969 @@
+================================================================================
+STANDARD OPERATING PROCEDURE
+Benchling App Development: Structure and Architecture Guide
+================================================================================
+
+Document Version: 1.0
+Last Updated: [Date]
+Classification: Internal Use
+
+================================================================================
+EXECUTIVE SUMMARY
+================================================================================
+
+This Standard Operating Procedure (SOP) provides comprehensive guidance for
+developing Benchling Apps. It outlines the standard structure, component
+responsibilities, and the critical connection between application code and
+the manifest.yaml configuration file.
+
+Benchling Apps are web applications that integrate with the Benchling platform
+to extend functionality, automate workflows, and provide custom user interfaces.
+Understanding the standard architecture is essential for building maintainable,
+scalable, and secure Benchling Apps.
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+
+1. Introduction to Benchling Apps
+2. Standard Application Structure
+3. Core Components and Their Responsibilities
+4. Manifest Configuration and Code Integration
+5. Request Flow and Data Processing
+6. Best Practices and Security Considerations
+7. Troubleshooting Guide
+8. Appendix: Quick Reference
+
+================================================================================
+1. INTRODUCTION TO BENCHLING APPS
+================================================================================
+
+1.1 What is a Benchling App?
+
+A Benchling App is a web application that:
+- Receives real-time webhooks from the Benchling platform
+- Processes events and user interactions
+- Makes API calls to Benchling to create, update, or retrieve data
+- Provides custom user interfaces (Canvas) within Benchling
+- Integrates with external systems and services
+- Uses OAuth2 Client Credentials for secure authentication
+
+1.2 Key Concepts
+
+WEBHOOKS:
+    Webhooks are HTTP POST requests sent by Benchling to your application
+    when specific events occur. Examples include:
+    - User opens a Canvas (custom UI)
+    - User clicks a button in your Canvas
+    - An assay run is started
+    - Data is created or updated
+
+CANVAS:
+    Canvas is a custom user interface that your app can display within
+    Benchling. It allows users to interact with your app through forms,
+    buttons, and displays.
+
+APP CONFIG:
+    App Config allows tenant administrators to configure your app for their
+    specific Benchling instance. This includes selecting folders, schemas,
+    and other Benchling resources.
+
+FEATURES:
+    Features define what your app can do and where it appears in Benchling.
+    Common feature types include Canvas (custom UI) and Assay Run steps.
+
+================================================================================
+2. STANDARD APPLICATION STRUCTURE
+================================================================================
+
+2.1 Required Directory Structure
+
+Every Benchling App must follow this standard structure:
+
+    [app-name]/
+    ├── app.py                          # Web server entry point
+    ├── requirements.txt                # Python dependencies
+    ├── Dockerfile                      # Container configuration (optional)
+    ├── docker-compose.yaml             # Local development setup (optional)
+    ├── manifest.yaml                   # App configuration
+    ├── [app_package]/
+    │   ├── __init__.py
+    │   ├── setup.py                    # Authentication & SDK initialization
+    │   ├── handler.py                  # Webhook routing
+    │   ├── [business_logic].py         # App-specific logic
+    │   └── views/                      # Canvas UI components (if using Canvas)
+    │       ├── __init__.py
+    │       ├── constants.py           # UI element identifiers
+    │       └── [view_files].py         # Canvas rendering functions
+    └── lib/                            # Shared utilities
+        ├── __init__.py
+        └── logger.py                   # Logging configuration
+
+2.2 File Naming Conventions
+
+- Use lowercase with underscores for Python files (snake_case)
+- Use descriptive names that indicate the file's purpose
+- Keep file names concise but clear
+- Group related functionality in the same directory
+
+2.3 Package Organization Principles
+
+SEPARATION OF CONCERNS:
+    - Web server logic (app.py) is separate from business logic
+    - Authentication is isolated in setup.py
+    - Webhook routing is centralized in handler.py
+    - Business logic is in dedicated modules
+    - UI components are in views/ directory
+
+MODULARITY:
+    - Each module has a single, well-defined responsibility
+    - Functions are focused and do one thing well
+    - Dependencies flow in one direction (no circular imports)
+
+REUSABILITY:
+    - Common utilities are in lib/ directory
+    - Constants are centralized (e.g., views/constants.py)
+    - Configuration is externalized (environment variables, manifest.yaml)
+
+================================================================================
+3. CORE COMPONENTS AND THEIR RESPONSIBILITIES
+================================================================================
+
+3.1 Web Server (app.py)
+
+PURPOSE:
+    The web server is the entry point for all communication from Benchling.
+    It receives HTTP POST requests (webhooks) and routes them for processing.
+
+REQUIRED COMPONENTS:
+
+    Health Check Endpoint:
+        - Path: /health
+        - Method: GET
+        - Response: Returns "OK" with HTTP 200 status
+        - Purpose: Allows monitoring systems to verify the app is running
+        - Implementation: Simple function that returns status
+
+    Webhook Endpoint:
+        - Path: Catch-all route (e.g., /<path:target>)
+        - Method: POST only
+        - Purpose: Receives webhooks from Benchling
+        - Security: MUST verify webhook signature before processing
+        - Response: MUST return HTTP 200 quickly (< 5 seconds)
+        - Processing: Dispatch work to background thread/queue
+
+    Webhook Verification:
+        - Uses APP_DEFINITION_ID from environment variables
+        - Verifies request signature using Benchling SDK verify() function
+        - Prevents unauthorized requests from being processed
+        - MUST happen before any business logic execution
+
+    Asynchronous Processing:
+        - Webhook acknowledgment must be immediate
+        - Actual processing happens in background threads or queues
+        - Prevents Benchling from timing out waiting for response
+        - Allows long-running operations without blocking
+
+CRITICAL REQUIREMENTS:
+    - Webhook verification is mandatory for security
+    - Quick acknowledgment prevents webhook delivery failures
+    - Async processing enables complex operations
+    - Error handling must not expose sensitive information
+
+3.2 Authentication and SDK Setup (setup.py)
+
+PURPOSE:
+    Initializes the Benchling SDK with proper authentication credentials.
+    This module handles all OAuth2 authentication and SDK client creation.
+
+REQUIRED FUNCTIONS:
+
+    app_definition_id():
+        - Returns: String containing APP_DEFINITION_ID
+        - Source: Environment variable
+        - Usage: Webhook verification
+        - Security: Must be kept secret, never hardcoded
+
+    init_app_from_webhook(webhook):
+        - Parameter: WebhookEnvelopeV0 object
+        - Returns: App instance
+        - Purpose: Creates App framework instance from webhook
+        - Usage: Provides App instance for all Benchling API calls
+
+    _benchling_from_webhook(webhook):
+        - Parameter: WebhookEnvelopeV0 object
+        - Returns: Benchling SDK client
+        - Purpose: Creates authenticated SDK client
+        - Details: Uses webhook.base_url to determine tenant
+
+    _auth_method():
+        - Returns: ClientCredentialsOAuth2 authentication object
+        - Source: CLIENT_ID and CLIENT_SECRET from environment
+        - Purpose: Provides OAuth2 credentials for API calls
+
+ENVIRONMENT VARIABLES REQUIRED:
+    - APP_DEFINITION_ID: Global app identifier (from Benchling)
+    - CLIENT_ID: OAuth2 client identifier (from Benchling)
+    - CLIENT_SECRET: OAuth2 client secret (from Benchling)
+
+IMPORTANT: These variables are NEVER hardcoded in source code. They must be
+initialized as secrets in your deployment environment.
+
+SECURITY CONSIDERATIONS:
+    - NEVER hardcode credentials in source code
+    - NEVER commit credentials to version control
+    - Use secure secret management systems:
+        * Azure Key Vault (recommended for production)
+        * Azure Container Apps secrets
+        * Azure Container Instances secrets
+        * Environment variables (development only, via .env file)
+    - Rotate credentials regularly
+    - Use different credentials for development and production
+    - In Azure: Store secrets in Key Vault or Container App secrets
+    - Access secrets at runtime, not build time
+
+3.3 Webhook Handler (handler.py)
+
+PURPOSE:
+    Routes incoming webhooks to appropriate business logic handlers based
+    on webhook message type. This is the central dispatch point for all
+    webhook processing.
+
+REQUIRED FUNCTION:
+
+    handle_webhook(webhook_dict):
+        - Parameter: Dictionary containing webhook payload
+        - Purpose: Parse and route webhook to appropriate handler
+        - Process:
+            1. Parse webhook dictionary into WebhookEnvelopeV0 object
+            2. Initialize App instance using setup.py
+            3. Identify webhook message type
+            4. Route to appropriate handler function
+            5. Handle errors gracefully
+
+ROUTING PATTERN:
+
+    The handler uses isinstance() checks to identify webhook types:
+
+        if isinstance(webhook.message, CanvasInitializeWebhookV2):
+            # Handle canvas initialization
+            render_initial_canvas(app, webhook.message)
+        
+        elif isinstance(webhook.message, CanvasInteractionWebhookV2):
+            # Handle user interactions (button clicks)
+            handle_canvas_interaction(app, webhook.message)
+        
+        elif isinstance(webhook.message, SomeOtherWebhookType):
+            # Handle other webhook types
+            handle_other_event(app, webhook.message)
+        
+        else:
+            # Unknown webhook type
+            raise UnsupportedWebhookError(...)
+
+ERROR HANDLING:
+
+    - AppUserFacingError: Errors that should be shown to users
+      - Caught and displayed in Benchling UI
+      - Do not propagate to application logs as errors
+    - UnsupportedWebhookError: Webhook type not handled
+      - Indicates missing handler implementation
+      - Should be logged for developer attention
+    - Other exceptions: Unexpected errors
+      - Logged with full details
+      - User sees generic error message
+
+3.4 Business Logic Modules
+
+PURPOSE:
+    Contains app-specific logic for processing data, making decisions, and
+    performing operations. This is where the unique functionality of your
+    app is implemented.
+
+COMMON PATTERNS:
+
+    Entity Creation:
+        - Create Benchling entities (custom entities, molecules, etc.)
+        - Map external data to Benchling schemas
+        - Handle duplicate detection
+        - Set entity fields and relationships
+
+    Data Processing:
+        - Transform data from external sources
+        - Validate input data
+        - Perform calculations or analysis
+        - Enrich data with additional information
+
+    External Integration:
+        - Call external APIs
+        - Query databases
+        - Process files
+        - Integrate with third-party services
+
+    App Config Usage:
+        - Read tenant-specific configuration
+        - Access folder IDs, schema IDs, field IDs
+        - Use config values to customize behavior
+
+EXAMPLE STRUCTURE:
+
+    def create_entity(app, external_data):
+        # Read App Config
+        config = app.config_store.config_by_path
+        schema_id = config(["EntitySchema"]).required().value_str()
+        folder_id = config(["target_folder"]).required().value_str()
+        
+        # Process data
+        entity_data = transform_data(external_data)
+        
+        # Create entity
+        entity = app.benchling.custom_entities.create(...)
+        
+        return entity
+
+3.5 Canvas Views (views/ directory)
+
+PURPOSE:
+    Contains functions that build and render Canvas UI screens. Canvas
+    provides custom user interfaces within Benchling.
+
+STRUCTURE:
+
+    views/
+    ├── constants.py          # UI element identifiers
+    ├── canvas_initialize.py  # Initial screen setup
+    ├── [screen_name].py      # Additional screens
+    └── [other_views].py      # Other UI components
+
+CONSTANTS (constants.py):
+
+    Purpose: Centralize UI element IDs to prevent typos and enable
+    easy refactoring.
+
+    Example:
+        SEARCH_BUTTON_ID = "search_button"
+        CREATE_BUTTON_ID = "create_button"
+        CANCEL_BUTTON_ID = "cancel_button"
+        TEXT_INPUT_ID = "text_input"
+
+CANVAS RENDERING FUNCTIONS:
+
+    Purpose: Build UI screens using CanvasBuilder and UI blocks.
+
+    Pattern:
+        1. Create CanvasBuilder instance
+        2. Add UI blocks (markdown, inputs, buttons)
+        3. Set canvas state (enabled/disabled)
+        4. Update or create canvas using Benchling API
+
+    UI Block Types:
+        - MarkdownUiBlock: Display text, instructions, formatted content
+        - TextInputUiBlock: Text input fields for user data
+        - ButtonUiBlock: Clickable buttons for actions
+        - SectionUiBlock: Group related UI elements
+        - Other block types as needed
+
+3.6 Canvas Interaction Handler
+
+PURPOSE:
+    Handles user interactions (primarily button clicks) in Canvas UI.
+    Routes button clicks to appropriate action handlers.
+
+REQUIRED FUNCTION:
+
+    route_interaction_webhook(app, canvas_interaction):
+        - Parameter: App instance and CanvasInteractionWebhookV2
+        - Purpose: Route button clicks to action handlers
+        - Process:
+            1. Extract button_id from webhook
+            2. Compare to constants from views/constants.py
+            3. Route to appropriate action handler
+            4. Handle unknown buttons gracefully
+
+ROUTING PATTERN:
+
+    if canvas_interaction.button_id == SEARCH_BUTTON_ID:
+        handle_search_action(app, canvas_interaction)
+    
+    elif canvas_interaction.button_id == CREATE_BUTTON_ID:
+        handle_create_action(app, canvas_interaction)
+    
+    elif canvas_interaction.button_id == CANCEL_BUTTON_ID:
+        handle_cancel_action(app, canvas_interaction)
+    
+    else:
+        # Unknown button - re-enable canvas
+        app.benchling.apps.update_canvas(
+            canvas_interaction.canvas_id,
+            AppCanvasUpdate(enabled=True)
+        )
+        raise UnsupportedButtonError(...)
+
+SESSION MANAGEMENT:
+
+    Sessions provide user feedback and status updates:
+        - Create session context for long-running operations
+        - Attach canvas to session for UI updates
+        - Show progress messages to users
+        - Close session with success or error status
+
+3.7 Utility Modules (lib/ directory)
+
+PURPOSE:
+    Contains shared utilities used across the application. These are
+    reusable components that don't contain app-specific business logic.
+
+COMMON UTILITIES:
+
+    Logger (lib/logger.py):
+        - Standardized logging configuration
+        - Environment-based log levels
+        - Consistent formatting
+        - Separate app logs from library logs
+
+    External API Clients:
+        - Wrappers for external API calls
+        - Error handling and retry logic
+        - Data transformation utilities
+
+    Data Processing:
+        - Validation functions
+        - Transformation utilities
+        - Format converters
+
+================================================================================
+4. MANIFEST CONFIGURATION AND CODE INTEGRATION
+================================================================================
+
+4.1 Understanding manifest.yaml
+
+The manifest.yaml file is the configuration contract between your application
+code and the Benchling platform. It defines:
+- What your app is called and its version
+- What features your app provides
+- What webhooks your app subscribes to
+- What configuration your app requires from tenants
+
+4.2 Manifest Structure
+
+    manifestVersion: 1
+    
+    info:
+      name: "Your App Name"
+      version: "1.0.0"
+    
+    features:
+      - name: "Feature Display Name"
+        id: "feature_identifier"
+        type: CANVAS | ASSAY_RUN | ...
+    
+    subscriptions:
+      deliveryMethod: WEBHOOK
+      messages:
+        - type: v2.canvas.initialized
+        - type: v2.canvas.userInteracted
+        - type: v2-beta.canvas.created
+    
+    configuration:
+      - name: "config_item_name"
+        type: folder | entity_schema | text | ...
+        description: "What this config is for"
+        requiredConfig: true | false
+
+4.3 Code-to-Manifest Connections
+
+CONNECTION 1: Webhook Subscriptions → Handler Routing
+
+    Manifest Definition:
+        subscriptions:
+          messages:
+            - type: v2.canvas.initialized
+    
+    Code Implementation (handler.py):
+        if isinstance(webhook.message, CanvasInitializeWebhookV2):
+            handle_canvas_initialization(app, webhook.message)
+    
+    Rule: Every webhook type in manifest.yaml MUST have a corresponding
+          handler in handler.py. Missing handlers will cause errors.
+
+CONNECTION 2: Features → Canvas Creation
+
+    Manifest Definition:
+        features:
+          - id: my_canvas_feature
+            type: CANVAS
+    
+    Code Implementation (views/canvas_initialize.py):
+        canvas_builder = CanvasBuilder(
+            app_id=app.id,
+            feature_id=webhook.feature_id  # From manifest
+        )
+    
+    Rule: The feature_id from manifest.yaml is included in webhooks and
+          must be used when creating canvases.
+
+CONNECTION 3: App Config → Business Logic
+
+    Manifest Definition:
+        configuration:
+          - name: target_folder
+            type: folder
+          - name: EntitySchema
+            type: entity_schema
+            fieldDefinitions:
+              - name: Field Name
+                type: text
+    
+    Code Implementation ([business_logic].py):
+        config = app.config_store.config_by_path
+        folder_id = config(["target_folder"]).required().value_str()
+        schema_id = config(["EntitySchema"]).required().value_str()
+        field_id = config(["EntitySchema", "Field Name"]).required().value_str()
+    
+    Rule: Use app.config_store to read configuration. The path matches
+          the nested structure in manifest.yaml. Use .required() for
+          mandatory config, .optional() for optional config.
+
+CONNECTION 4: Feature Type → Available Functionality
+
+    Manifest Definition:
+        features:
+          - type: CANVAS
+    
+    Code Implications:
+        - CANVAS features enable Canvas UI functionality
+        - You can create custom user interfaces
+        - Users can interact with buttons and inputs
+        - You receive canvas-related webhooks
+    
+    Rule: The feature type determines what webhooks you'll receive and
+          what functionality is available to your app.
+
+CONNECTION 5: App Definition ID
+
+    Process:
+        1. Upload manifest.yaml to Benchling Developer Console
+        2. Benchling generates APP_DEFINITION_ID
+        3. Copy APP_DEFINITION_ID to your environment variables
+        4. setup.py uses it for webhook verification
+    
+    Rule: APP_DEFINITION_ID links your code to the app definition created
+          from manifest.yaml. It's required for webhook verification.
+
+4.4 Configuration Best Practices
+
+    - Use descriptive names for configuration items
+    - Provide clear descriptions for tenant administrators
+    - Mark required configuration as requiredConfig: true
+    - Use appropriate types (folder, entity_schema, text, etc.)
+    - Validate configuration values in your code
+    - Provide sensible defaults when possible
+
+================================================================================
+5. REQUEST FLOW AND DATA PROCESSING
+================================================================================
+
+5.1 Complete Request Flow
+
+    STEP 1: User Action
+        User performs an action in Benchling that triggers your app
+        (e.g., opens Canvas, clicks button, starts assay run).
+
+    STEP 2: Benchling Sends Webhook
+        Benchling sends HTTP POST request to your webhook URL with
+        webhook payload containing event details.
+
+    STEP 3: Web Server Receives Request (app.py)
+        - Flask receives POST request
+        - Extracts webhook payload from request body
+        - Verifies webhook signature using APP_DEFINITION_ID
+        - Returns HTTP 200 OK immediately
+        - Dispatches work to background thread/queue
+
+    STEP 4: Handler Routes Webhook (handler.py)
+        - Parses webhook dictionary into WebhookEnvelopeV0 object
+        - Creates App instance using init_app_from_webhook()
+        - Identifies webhook message type
+        - Routes to appropriate handler function
+
+    STEP 5: Handler Executes Business Logic
+        - Handler function receives App instance and webhook message
+        - Reads App Config using app.config_store
+        - Calls business logic functions
+        - Makes Benchling API calls as needed
+        - Updates Canvas UI or creates/updates entities
+
+    STEP 6: Response to User
+        - Canvas UI is updated with new content
+        - Entities are created or updated in Benchling
+        - Session messages provide user feedback
+        - User sees results in Benchling interface
+
+5.2 Data Flow Patterns
+
+    WEBHOOK → PARSING → ROUTING → PROCESSING → API CALLS → UI UPDATE
+
+    Input Data Sources:
+        - Webhook payload (user actions, events)
+        - App Config (tenant configuration)
+        - External APIs (third-party data)
+        - Canvas inputs (user-entered data)
+
+    Output Actions:
+        - Create Benchling entities
+        - Update Benchling entities
+        - Update Canvas UI
+        - Send session messages
+        - Call external APIs
+
+5.3 Error Handling Flow
+
+    TRY → PROCESS → SUCCESS
+         ↓
+    CATCH AppUserFacingError → Show to User → End
+         ↓
+    CATCH Other Errors → Log → Show Generic Message → End
+
+================================================================================
+6. BEST PRACTICES AND SECURITY CONSIDERATIONS
+================================================================================
+
+6.1 Security Best Practices
+
+    WEBHOOK VERIFICATION:
+        - ALWAYS verify webhook signatures before processing
+        - Use APP_DEFINITION_ID for verification
+        - Never skip verification, even in development
+
+    CREDENTIAL MANAGEMENT:
+        - NEVER hardcode credentials in source code
+        - NEVER commit credentials to version control
+        - For Azure deployments:
+            * Store secrets in Azure Key Vault (recommended)
+            * Or use Azure Container Apps secrets
+            * Or use Azure Container Instances secrets
+            * Reference secrets as environment variables in container config
+        - For local development:
+            * Use .env file (never commit to git)
+            * Load from environment variables
+        - Use different credentials for dev/staging/production
+        - Rotate credentials regularly
+        - Secrets are injected at runtime, not build time
+
+    INPUT VALIDATION:
+        - Validate all user inputs
+        - Sanitize data before processing
+        - Check data types and ranges
+        - Handle malformed data gracefully
+
+    ERROR MESSAGES:
+        - Don't expose sensitive information in error messages
+        - Use generic messages for unexpected errors
+        - Log detailed errors server-side only
+        - Use AppUserFacingError for user-visible errors
+
+6.2 Code Quality Practices
+
+    MODULARITY:
+        - Keep functions focused and single-purpose
+        - Separate concerns (web server, business logic, UI)
+        - Avoid circular dependencies
+        - Use clear, descriptive function names
+
+    ERROR HANDLING:
+        - Handle all expected error cases
+        - Use appropriate exception types
+        - Provide meaningful error messages
+        - Log errors with sufficient context
+
+    TESTING:
+        - Write unit tests for business logic
+        - Test webhook handling
+        - Test error cases
+        - Test App Config reading
+        - Test Canvas rendering
+
+    DOCUMENTATION:
+        - Document complex logic
+        - Explain non-obvious decisions
+        - Keep comments up to date
+        - Document API integrations
+
+6.3 Performance Considerations
+
+    ASYNC PROCESSING:
+        - Always process webhooks asynchronously
+        - Use background threads or queues
+        - Acknowledge webhooks quickly
+        - Don't block webhook acknowledgment
+
+    API CALL OPTIMIZATION:
+        - Batch API calls when possible
+        - Cache frequently accessed data
+        - Use pagination for large datasets
+        - Handle rate limiting gracefully
+
+    RESOURCE MANAGEMENT:
+        - Close sessions properly
+        - Clean up resources
+        - Handle timeouts appropriately
+        - Monitor resource usage
+
+================================================================================
+7. TROUBLESHOOTING GUIDE
+================================================================================
+
+7.1 Common Issues and Solutions
+
+    ISSUE: Webhook verification fails
+    SYMPTOMS: 401 or 403 errors, webhooks rejected
+    SOLUTIONS:
+        - Verify APP_DEFINITION_ID is correct
+        - Check that APP_DEFINITION_ID matches Benchling Developer Console
+        - Ensure webhook body is not modified before verification
+        - Verify webhook signature verification code is correct
+
+    ISSUE: Webhook not received
+    SYMPTOMS: No webhook in logs, Benchling shows delivery failures
+    SOLUTIONS:
+        - Verify webhook URL is correct in Benchling UI
+        - Check that webhook endpoint is accessible
+        - Verify webhook endpoint accepts POST requests
+        - Check firewall and network settings
+        - Verify ngrok/tunnel is running (if using)
+
+    ISSUE: App Config not found
+    SYMPTOMS: ConfigStore errors, missing configuration
+    SOLUTIONS:
+        - Verify configuration is defined in manifest.yaml
+        - Check configuration path matches manifest structure
+        - Ensure tenant has configured the app
+        - Use .optional() for optional config, .required() for required
+        - Verify configuration names match exactly (case-sensitive)
+
+    ISSUE: Canvas not displaying
+    SYMPTOMS: Canvas doesn't appear, blank screen
+    SOLUTIONS:
+        - Verify feature type is CANVAS in manifest.yaml
+        - Check feature_id matches in code
+        - Verify canvas is created/updated correctly
+        - Check CanvasBuilder blocks are valid
+        - Verify session context is properly managed
+
+    ISSUE: Button clicks not working
+    SYMPTOMS: Buttons don't respond, no action taken
+    SOLUTIONS:
+        - Verify button_id matches constants.py
+        - Check route_interaction_webhook handles the button_id
+        - Verify webhook subscription includes v2.canvas.userInteracted
+        - Check canvas is enabled after interaction
+        - Verify error handling doesn't silently fail
+
+7.2 Debugging Techniques
+
+    LOGGING:
+        - Use appropriate log levels (DEBUG, INFO, WARNING, ERROR)
+        - Log webhook payloads for debugging
+        - Log App Config values
+        - Log API call requests and responses
+        - Use structured logging for easier parsing
+
+    WEBHOOK INSPECTION:
+        - Log full webhook payload
+        - Inspect webhook.message type
+        - Check webhook.feature_id
+        - Verify webhook data structure
+
+    API CALL DEBUGGING:
+        - Log API requests before sending
+        - Log API responses
+        - Check for error responses
+        - Verify authentication is working
+
+    CANVAS DEBUGGING:
+        - Log canvas creation/updates
+        - Inspect CanvasBuilder blocks
+        - Check canvas state (enabled/disabled)
+        - Verify session context
+
+================================================================================
+8. APPENDIX: QUICK REFERENCE
+================================================================================
+
+8.1 File Purpose Reference
+
+    app.py
+        Purpose: Web server, webhook receiver
+        Key Functions: Health check, webhook endpoint, verification
+        Manifest Connection: Webhook URL configuration
+
+    setup.py
+        Purpose: Authentication, SDK initialization
+        Key Functions: app_definition_id(), init_app_from_webhook()
+        Manifest Connection: APP_DEFINITION_ID
+
+    handler.py
+        Purpose: Webhook routing
+        Key Functions: handle_webhook()
+        Manifest Connection: subscriptions.messages
+
+    [business_logic].py
+        Purpose: App-specific logic
+        Key Functions: Entity creation, data processing
+        Manifest Connection: configuration
+
+    views/canvas_*.py
+        Purpose: Canvas UI rendering
+        Key Functions: Canvas building, UI block creation
+        Manifest Connection: features (type: CANVAS)
+
+    views/constants.py
+        Purpose: UI element identifiers
+        Key Content: Button IDs, input IDs
+        Manifest Connection: Internal reference
+
+    canvas_interaction.py
+        Purpose: User interaction handling
+        Key Functions: route_interaction_webhook()
+        Manifest Connection: v2.canvas.userInteracted
+
+    manifest.yaml
+        Purpose: App configuration
+        Key Sections: info, features, subscriptions, configuration
+        Code Connection: Defines what code must implement
+
+8.2 Environment Variables Reference
+
+    APP_DEFINITION_ID
+        Source: Benchling Developer Console (after manifest upload)
+        Usage: Webhook verification
+        Required: Yes
+        Security: Keep secret
+        Storage: Azure Key Vault or Container App secrets (NOT hardcoded)
+
+    CLIENT_ID
+        Source: Benchling Developer Console (generate credentials)
+        Usage: OAuth2 authentication
+        Required: Yes
+        Security: Keep secret
+        Storage: Azure Key Vault or Container App secrets (NOT hardcoded)
+
+    CLIENT_SECRET
+        Source: Benchling Developer Console (generate credentials)
+        Usage: OAuth2 authentication
+        Required: Yes
+        Security: Keep secret, most sensitive
+        Storage: Azure Key Vault or Container App secrets (NOT hardcoded)
+
+    IMPORTANT: These environment variables are NEVER hardcoded in source code.
+    They must be initialized as secrets in Azure:
+    
+    Azure Key Vault (Recommended):
+        - Store secrets in Azure Key Vault
+        - Reference secrets in Container App/Instance configuration
+        - Use managed identity for secure access
+    
+    Azure Container Apps Secrets:
+        - Add secrets in Container App configuration
+        - Reference as environment variables
+        - Secrets are encrypted at rest
+    
+    Azure Container Instances Secrets:
+        - Use --secrets flag or environment variables
+        - Reference Key Vault secrets if using Key Vault
+
+    BENCHLING_APP_LOG_LEVEL
+        Source: Environment variable
+        Usage: Logging configuration
+        Required: No (defaults to INFO)
+        Values: DEBUG, INFO, WARNING, ERROR
+
+8.3 Webhook Type Reference
+
+    CanvasInitializeWebhookV2
+        Trigger: Canvas is initialized
+        Manifest: v2.canvas.initialized
+        Handler: Render initial canvas
+
+    CanvasInteractionWebhookV2
+        Trigger: User interacts with canvas (button click)
+        Manifest: v2.canvas.userInteracted
+        Handler: Route button click to action
+
+    CanvasCreatedWebhookV2Beta
+        Trigger: Canvas is created
+        Manifest: v2-beta.canvas.created
+        Handler: Initialize canvas content
+
+8.4 Checklist: Building a New Benchling App
+
+    PLANNING:
+        □ Define app purpose and functionality
+        □ Identify required Benchling features
+        □ Determine webhook subscriptions needed
+        □ Plan App Config requirements
+        □ Design Canvas UI (if applicable)
+
+    SETUP:
+        □ Create project structure
+        □ Set up virtual environment
+        □ Install dependencies (benchling-sdk, flask, etc.)
+        □ Create manifest.yaml
+        □ Set up environment variables
+
+    DEVELOPMENT:
+        □ Implement app.py (webhook receiver)
+        □ Implement setup.py (authentication)
+        □ Implement handler.py (webhook routing)
+        □ Implement business logic
+        □ Implement Canvas views (if using Canvas)
+        □ Implement canvas interaction handler (if using Canvas)
+        □ Add logging and error handling
+
+    CONFIGURATION:
+        □ Upload manifest.yaml to Benchling
+        □ Get APP_DEFINITION_ID from Developer Console
+        □ Generate CLIENT_ID and CLIENT_SECRET
+        □ Configure secrets in Azure (Key Vault or Container App secrets)
+            - Store APP_DEFINITION_ID as secret
+            - Store CLIENT_ID as secret
+            - Store CLIENT_SECRET as secret
+            - NEVER hardcode these values in source code
+        □ For local development: Configure .env file (never commit to git)
+        □ Configure webhook URL in Benchling UI
+        □ Configure App Config in Benchling (tenant-specific)
+
+    TESTING:
+        □ Test webhook verification
+        □ Test webhook routing
+        □ Test business logic
+        □ Test App Config reading
+        □ Test Canvas rendering (if applicable)
+        □ Test user interactions (if applicable)
+        □ Test error handling
+
+    DEPLOYMENT:
+        □ Set up production environment
+        □ Configure production credentials
+        □ Deploy application
+        □ Verify health check endpoint
+        □ Test webhook delivery
+        □ Monitor logs and errors
+
+================================================================================
+DOCUMENT CONTROL
+================================================================================
+
+This document should be reviewed and updated:
+- When new Benchling App features are released
+- When architecture patterns change
+- When security requirements are updated
+- At least annually for accuracy
+
+For questions or updates to this SOP, contact:
+[Contact Information]
+
+================================================================================
+END OF DOCUMENT
+================================================================================
+

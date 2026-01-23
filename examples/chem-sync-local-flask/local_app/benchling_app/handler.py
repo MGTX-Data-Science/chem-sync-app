@@ -2,7 +2,6 @@ from typing import Any
 
 from benchling_sdk.apps.status.errors import AppUserFacingError
 from benchling_sdk.models.webhooks.v0 import (
-    CanvasCreatedWebhookV2Beta,
     CanvasInitializeWebhookV2,
     CanvasInteractionWebhookV2,
     WebhookEnvelopeV0,
@@ -35,8 +34,13 @@ def handle_webhook(webhook_dict: dict[str, Any]) -> None:
             render_search_canvas(app, webhook.message)
         elif isinstance(webhook.message, CanvasInteractionWebhookV2):
             route_interaction_webhook(app, webhook.message)
-        elif isinstance(webhook.message, CanvasCreatedWebhookV2Beta):
-            render_search_canvas_for_created_canvas(app, webhook.message)
+        elif hasattr(webhook.message, 'value') and isinstance(webhook.message.value, dict):
+            # Handle UnknownType webhooks (like v2.canvas.created which SDK doesn't have a class for yet)
+            webhook_type = webhook.message.value.get('type')
+            if webhook_type == 'v2.canvas.created':
+                render_search_canvas_for_created_canvas(app, webhook.message)
+            else:
+                raise UnsupportedWebhookError(f"Received an unsupported webhook type: {webhook_type}")
         else:
             # Should only happen if the app's manifest requests webhooks that aren't handled in its code paths
             raise UnsupportedWebhookError(f"Received an unsupported webhook type: {webhook}")
